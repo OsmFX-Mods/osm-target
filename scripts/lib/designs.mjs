@@ -97,7 +97,8 @@ export function collectBaseReleaseFiles(baseDir, { includeUi = false } = {}) {
   function scan(dir, baseRel = '') {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (skip.has(entry.name) || entry.name.endsWith('.tsbuildinfo') || entry.name.startsWith('.')) continue
-      if (!includeUi && (entry.name === 'ui' || entry.name === 'scripts')) continue
+      // Skip dev tooling in built packs: top level only, so runtime folders such as client/ui still ship
+      if (!includeUi && !baseRel && (entry.name === 'ui' || entry.name === 'scripts')) continue
 
       const full = resolve(dir, entry.name)
       const rel = baseRel ? `${baseRel}/${entry.name}` : entry.name
@@ -112,4 +113,55 @@ export function collectBaseReleaseFiles(baseDir, { includeUi = false } = {}) {
 
   scan(baseDir)
   return files
+}
+
+/** List the paths and globs fxmanifest.lua loads from the resource's own folder. */
+export function manifestPaths(manifestText) {
+  const text = manifestText.replace(/--.*$/gm, '')
+  const blocks = text.matchAll(/\b(?:shared_scripts|client_scripts|server_scripts|files)\s*\{([^}]*)\}/g)
+  const listed = [...blocks].flatMap((block) => [...block[1].matchAll(/['"]([^'"]+)['"]/g)].map((match) => match[1]))
+  const page = text.match(/\bui_page\s+['"]([^'"]+)['"]/)?.[1]
+
+  // Ignore cross-resource imports: '@resource/file' is not shipped with this resource
+  return [...new Set(page ? [...listed, page] : listed)].filter((path) => !path.startsWith('@'))
+}
+
+function globToRegExp(pattern) {
+  const body = pattern
+    .split(/(\*\*\/|\*\*|\*)/)
+    .map((part) => {
+      if (part === '**/') return '(?:.*/)?'
+      if (part === '**') return '.*'
+      if (part === '*') return '[^/]*'
+      return part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+    })
+    .join('')
+
+  return new RegExp(`^${body}$`)
+}
+
+/** Files a source pack needs so the documented rebuild steps work. */
+const DEV_FILES = ['ui/package.json', 'ui/package-lock.json', 'scripts/build-design.mjs', 'scripts/verify-packs.mjs']
+
+/** Throw before writing a pack whose osm-target folder lacks files it needs. */
+export function assertPackComplete(entries, { includeUi = false } = {}) {
+  const prefix = 'osm-target/'
+  const manifest = entries.get(`${prefix}fxmanifest.lua`)
+  if (!manifest) throw new Error('pack is missing osm-target/fxmanifest.lua')
+
+  const patterns = manifestPaths(manifest.toString('utf8'))
+  if (patterns.length === 0) throw new Error('could not read any file entries from fxmanifest.lua')
+
+  const packed = [...entries.keys()]
+    .filter((name) => name.startsWith(prefix))
+    .map((name) => name.slice(prefix.length))
+
+  const missing = patterns.filter((pattern) => {
+    const matcher = globToRegExp(pattern)
+    return !packed.some((path) => matcher.test(path))
+  })
+
+  if (includeUi) missing.push(...DEV_FILES.filter((path) => !packed.includes(path)))
+
+  if (missing.length > 0) throw new Error(`pack is missing files: ${missing.join(', ')}`)
 }

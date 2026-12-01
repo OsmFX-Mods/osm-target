@@ -6,6 +6,7 @@ import {
   PACK_DIR,
   ROOT,
   SOURCE_DIR,
+  assertPackComplete,
   builtDesignIds,
   collectBaseReleaseFiles,
   collectSourceFiles,
@@ -296,6 +297,8 @@ function packBuilt(design, baseDir) {
     // Inject design into osm-target folder
     entriesMap.set(`osm-target/designs/${id}/design.lua`, descriptorData)
     entriesMap.set(`osm-target/designs/${id}/design.js`, bundleData)
+
+    assertPackComplete(entriesMap)
   }
 
   // 2. Include root standalone files for existing installations
@@ -352,6 +355,8 @@ function packSource(design, baseDir) {
     for (const { relPath, fullPath } of sourceFiles) {
       entriesMap.set(`osm-target/ui/src/designs/${id}/${relPath}`, readFileSync(fullPath))
     }
+
+    assertPackComplete(entriesMap, { includeUi: true })
   }
 
   // 2. Include root standalone files
